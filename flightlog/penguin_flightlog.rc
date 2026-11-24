@@ -29,7 +29,6 @@ on boot && property:persist.sys.penguin.flightlog=1
     write /sys/kernel/dload/dload_mode mini
     write /sys/kernel/dload/emmc_dload 1
     write /sys/module/printk/parameters/console_no_auto_verbose N
-    write /sys/kernel/reboot/mode warm
     write /proc/sys/kernel/soft_watchdog 1
     write /proc/sys/kernel/softlockup_panic 1
     write /proc/sys/kernel/hardlockup_panic 1
@@ -42,7 +41,6 @@ on property:sys.user.0.ce_available=true && property:persist.sys.penguin.flightl
     write /sys/kernel/dload/dload_mode mini
     write /sys/kernel/dload/emmc_dload 1
     write /sys/module/printk/parameters/console_no_auto_verbose N
-    write /sys/kernel/reboot/mode warm
     write /proc/sys/kernel/soft_watchdog 1
     write /proc/sys/kernel/softlockup_panic 1
     write /proc/sys/kernel/hardlockup_panic 1
