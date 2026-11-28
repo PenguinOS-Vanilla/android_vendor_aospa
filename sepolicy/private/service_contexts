@@ -31,3 +31,4 @@ linearmotor                               u:object_r:linearmotor_vibrator_servic
 
 # Obscura
 obscura u:object_r:obscura_service:s0
+optimization u:object_r:optimization_service:s0

@@ -28,3 +28,4 @@ type linearmotor_vibrator_service, system_api_service, system_server_service, se
 
 # Obscura
 type obscura_service, system_api_service, system_server_service, service_manager_type;
+type optimization_service, system_server_service, service_manager_type;
