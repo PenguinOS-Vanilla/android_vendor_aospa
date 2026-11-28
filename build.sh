@@ -43,7 +43,7 @@ function showHelpAndExit {
         echo -e "${CLR_BLD_BLU}  -s, --sign-keys       Specify path to sign key mappings${CLR_RST}"
         echo -e "${CLR_BLD_BLU}  -p, --pwfile          Specify path to sign key password file${CLR_RST}"
         echo -e "${CLR_BLD_BLU}  -b, --backup-unsigned Store a copy of unsigned package along with signed${CLR_RST}"
-        echo -e "${CLR_BLD_BLU}  -d, --delta           Generate a delta ota from the specified target_files zip${CLR_RST}"
+        echo -e "${CLR_BLD_BLU}  -d, --delta           Generate a delta ota from the specified signed target_files zip${CLR_RST}"
         echo -e "${CLR_BLD_BLU}  -z, --imgzip          Generate fastboot flashable image zip from signed target_files${CLR_RST}"
         echo -e "${CLR_BLD_BLU}  -n, --version         Specify build minor version (number)${CLR_RST}"
         echo -e "${CLR_BLD_BLU}  -g, --gms             Build with GMS (package is tagged -gms)${CLR_RST}"
@@ -345,8 +345,14 @@ case "${AOSPA_BUILD_VARIANT}" in
         [ -f "$OTA_PACKAGE" ] || OTA_PACKAGE="$OUT/$AOSPA_VERSION-$DEVICE.zip"
         if [ -f "$OTA_PACKAGE" ]; then
             echo -e "${CLR_BLD_BLU}Generating updater JSON${CLR_RST}"
+            # A delta built with --delta goes in the same entry; the updater offers it to
+            # devices on the base build and the full package to everyone else.
+            DELTA_PACKAGE=""
+            if [ "$DELTA_TARGET_FILES" ] && [ -f "$AOSPA_VERSION-$DEVICE-delta.zip" ]; then
+                DELTA_PACKAGE="$AOSPA_VERSION-$DEVICE-delta.zip"
+            fi
             python3 "$DIR_ROOT"/vendor/aospa/build/tools/gen_ota_json.py \
-                "$OTA_PACKAGE" \
+                "$OTA_PACKAGE" $DELTA_PACKAGE \
                 --type "$AOSPA_BUILD_VARIANT" \
                 --url "$AOSPA_OTA_URL" \
                 -o "$DEVICE.json"

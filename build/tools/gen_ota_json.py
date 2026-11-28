@@ -7,6 +7,10 @@
 
 Everything but the download URL is read out of the package itself, so the feed
 cannot drift from what was actually built and signed.
+
+Incremental packages built against older releases can be listed after the full
+one. Each is offered only to devices running the build it was made from (its
+pre-build-incremental), and the full package to everyone else.
 """
 
 import argparse
@@ -41,7 +45,12 @@ def sha256_of(path):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("ota_zip")
+    parser.add_argument("ota_zip", help="The full package")
+    parser.add_argument(
+        "incremental_zips",
+        nargs="*",
+        help="Incremental packages that end at the same build as the full package",
+    )
     parser.add_argument(
         "--url",
         required=True,
@@ -84,22 +93,54 @@ def main():
         "version": version,
     }
 
+    if meta.get("pre-build-incremental"):
+        raise SystemExit(f"{args.ota_zip} is an incremental package; pass the full one first")
+
+    files = [
+        {
+            "filename": filename,
+            # The updater drops any build whose sdk level is below the device's, and an
+            # absent one reads as zero, so this is not optional.
+            "os_sdk_level": int(meta.get("post-sdk-level", 0)),
+            # Byte ranges into the package, which is what lets the updater stream the
+            # install rather than download the whole zip first.
+            "ota_property_files": meta.get("ota-property-files", "").strip(),
+            "sha256": entry["id"],
+            "size": entry["size"],
+            "url": entry["url"],
+        }
+    ]
+
+    for incremental_zip in args.incremental_zips:
+        incremental_meta = read_metadata(incremental_zip)
+        source = incremental_meta.get("pre-build-incremental", "")
+        if not source:
+            raise SystemExit(f"{incremental_zip} is not an incremental package")
+        if incremental_meta.get("post-build") != meta.get("post-build"):
+            raise SystemExit(
+                f"{incremental_zip} ends at {incremental_meta.get('post-build')}, "
+                f"but the full package is {meta.get('post-build')}"
+            )
+        incremental_name = os.path.basename(incremental_zip)
+        files.append(
+            {
+                "filename": incremental_name,
+                # The updater picks this file only when it equals the device's own
+                # ro.build.version.incremental.
+                "incremental_from": source,
+                "os_sdk_level": int(incremental_meta.get("post-sdk-level", 0)),
+                "ota_property_files": incremental_meta.get("ota-property-files", "").strip(),
+                "sha256": sha256_of(incremental_zip),
+                "size": os.path.getsize(incremental_zip),
+                "url": args.url.format(
+                    filename=incremental_name, device=device, version=version
+                ),
+            }
+        )
+
     update = {
         "datetime": entry["datetime"],
-        "files": [
-            {
-                "filename": filename,
-                # The updater drops any build whose sdk level is below the device's, and an
-                # absent one reads as zero, so this is not optional.
-                "os_sdk_level": int(meta.get("post-sdk-level", 0)),
-                # Byte ranges into the package, which is what lets the updater stream the
-                # install rather than download the whole zip first.
-                "ota_property_files": meta.get("ota-property-files", "").strip(),
-                "sha256": entry["id"],
-                "size": entry["size"],
-                "url": entry["url"],
-            }
-        ],
+        "files": files,
         "type": build_type,
         "version": version,
     }
@@ -117,6 +158,8 @@ def main():
     print(f"  size    {entry['size']}")
     if not update["files"][0]["ota_property_files"]:
         print("  note    no ota-property-files; the updater will not stream this one")
+    for f in files[1:]:
+        print(f"  delta   from {f['incremental_from']}: {f['filename']} ({f['size']})")
     return 0
 
 
