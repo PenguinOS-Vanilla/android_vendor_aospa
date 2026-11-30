@@ -18,3 +18,6 @@ persist.sys.pixelprops.                u:object_r:custom_version_prop:s0
 
 # Penguin flight recorder
 sys.penguin.flightlog.                 u:object_r:penguin_flightlog_prop:s0
+
+# SurfaceFlinger: node reporting the panel (self-)refresh rate, read by RefreshRateOverlay
+ro.surface_flinger.panel_refresh_rate_node u:object_r:surfaceflinger_prop:s0 exact string
