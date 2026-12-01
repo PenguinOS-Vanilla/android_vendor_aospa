@@ -9,6 +9,9 @@ genfscon sysfs /kernel/reboot/mode u:object_r:sysfs_penguin_reboot_mode:s0
 genfscon proc /sys/kernel/soft_watchdog u:object_r:proc_penguin_lockup:s0
 genfscon proc /sys/kernel/softlockup_panic u:object_r:proc_penguin_lockup:s0
 genfscon proc /sys/kernel/hardlockup_panic u:object_r:proc_penguin_lockup:s0
+genfscon proc /sys/kernel/watchdog_thresh u:object_r:proc_penguin_lockup:s0
+genfscon proc /sys/kernel/softlockup_all_cpu_backtrace u:object_r:proc_penguin_lockup:s0
+genfscon proc /sys/kernel/hardlockup_all_cpu_backtrace u:object_r:proc_penguin_lockup:s0
 genfscon proc /bootloader_log u:object_r:proc_penguin_bootloader_log:s0
 # and a minidump of the crash saved to storage, as this phone always restarts with a hard reset
 genfscon sysfs /kernel/dload/dload_mode u:object_r:sysfs_penguin_dload:s0

@@ -4,7 +4,10 @@
 rust_binary {
     name: "penguin_flightlog",
     srcs: ["src/main.rs"],
-    rustlibs: ["liblibc"],
+    rustlibs: [
+        "libflate2",
+        "liblibc",
+    ],
     system_ext_specific: true,
     init_rc: ["penguin_flightlog.rc"],
 }
@@ -12,7 +15,10 @@ rust_binary {
 rust_test {
     name: "penguin_flightlog_test",
     srcs: ["src/main.rs"],
-    rustlibs: ["liblibc"],
+    rustlibs: [
+        "libflate2",
+        "liblibc",
+    ],
     host_supported: true,
     test_suites: ["general-tests"],
 }

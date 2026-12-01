@@ -6,6 +6,9 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use std::os::raw::{c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -71,7 +74,14 @@ const RAWDUMP_PRINTK: [&str; 3] = ["md_KLOGBUF.BIN", "md_LOG_DESC.BIN", "md_LOG_
 /// Identifies the last minidump filed, so a dump is filed once and not again on every boot. The
 /// version prefix changes when more is filed from a dump, which files the last dump once more.
 const RAWDUMP_SEEN: &str = "/data/misc/penguin_flightlog/rawdump_seen";
-const RAWDUMP_SEEN_VERSION: &str = "v2";
+const RAWDUMP_SEEN_VERSION: &str = "v3";
+/// The whole minidump, gzipped. Only the newest is kept.
+const RAWDUMP_FULL: &str = "rawdump.bin.gz";
+/// The section table of the dump: name, offset, size and address, one per line.
+const RAWDUMP_SECTIONS: &str = "rawdump_sections.txt";
+const RAWDUMP_SIZE: u64 = 256 << 20;
+/// Enough for the header and about a thousand section entries.
+const RAWDUMP_HEAD: usize = 64 << 10;
 /// Crash settings recorded with each boot, to tell from a report what the previous boot was armed with.
 const ARMED_SETTINGS: &[&str] = &[
     "/sys/kernel/dload/dload_mode",
@@ -80,6 +90,9 @@ const ARMED_SETTINGS: &[&str] = &[
     "/proc/sys/kernel/soft_watchdog",
     "/proc/sys/kernel/softlockup_panic",
     "/proc/sys/kernel/hardlockup_panic",
+    "/proc/sys/kernel/watchdog_thresh",
+    "/proc/sys/kernel/softlockup_all_cpu_backtrace",
+    "/proc/sys/kernel/hardlockup_all_cpu_backtrace",
     "/sys/module/printk/parameters/console_no_auto_verbose",
 ];
 
@@ -707,7 +720,7 @@ fn boot_capture() {
         Err(err) => info.push_str(&format!("pstore error {err}\n")),
     }
 
-    // The bootloader's minidump of a crash: the kernel console up to the panic.
+    // The bootloader's minidump of a crash: the kernel log up to the panic, and the whole dump.
     info.push_str(&format!("rawdump {}\n", capture_rawdump(&dir)));
     let _ = fs::write(dir.join("info"), info);
 
@@ -741,9 +754,19 @@ struct Section {
 const RAWDUMP_HEADER: usize = 0x38;
 const RAWDUMP_ENTRY: usize = 0x40;
 
-/// Finds a section in a minidump header ("Raw_Dmp!", then 64-byte entries: valid, version,
-/// type, offset, size, address, name). None if there is no valid dump or no such section.
-fn find_section(head: &[u8], name: &str) -> Option<Section> {
+/// One entry of a minidump's section table.
+#[derive(Debug, PartialEq)]
+struct Entry {
+    name: String,
+    valid: bool,
+    offset: u64,
+    size: u64,
+    addr: u64,
+}
+
+/// The section table of a minidump header ("Raw_Dmp!", then 64-byte entries: valid, version,
+/// type, offset, size, address, name). None if there is no valid dump.
+fn dump_entries(head: &[u8]) -> Option<Vec<Entry>> {
     if head.len() < RAWDUMP_HEADER || &head[..8] != b"Raw_Dmp!" {
         return None;
     }
@@ -753,6 +776,7 @@ fn find_section(head: &[u8], name: &str) -> Option<Section> {
         return None; // Header not valid: no dump, or one still being written.
     }
     let count = u32_at(0x34) as usize;
+    let mut entries = Vec::new();
     for i in 0..count {
         let e = RAWDUMP_HEADER + i * RAWDUMP_ENTRY;
         if e + RAWDUMP_ENTRY > head.len() {
@@ -760,11 +784,90 @@ fn find_section(head: &[u8], name: &str) -> Option<Section> {
         }
         let raw = &head[e + 0x2c..e + RAWDUMP_ENTRY];
         let n = &raw[..raw.iter().position(|&c| c == 0).unwrap_or(raw.len())];
-        if u32_at(e) == 1 && n == name.as_bytes() {
-            return Some(Section { offset: u64_at(e + 12), size: u64_at(e + 20) });
+        entries.push(Entry {
+            name: String::from_utf8_lossy(n).into_owned(),
+            valid: u32_at(e) == 1,
+            offset: u64_at(e + 12),
+            size: u64_at(e + 20),
+            addr: u64_at(e + 28),
+        });
+    }
+    Some(entries)
+}
+
+/// Finds a valid section by name. None if there is no valid dump or no such section.
+fn find_section(head: &[u8], name: &str) -> Option<Section> {
+    dump_entries(head)?
+        .into_iter()
+        .find(|e| e.valid && e.name == name)
+        .map(|e| Section { offset: e.offset, size: e.size })
+}
+
+/// Where the dump ends: the end of its last valid section. None if that is past the partition.
+fn dump_end(entries: &[Entry]) -> Option<u64> {
+    let end = entries.iter().filter(|e| e.valid).map(|e| e.offset.checked_add(e.size)).max()??;
+    (end > 0 && end <= RAWDUMP_SIZE).then_some(end)
+}
+
+fn section_table(entries: &[Entry]) -> String {
+    entries
+        .iter()
+        .map(|e| {
+            format!(
+                "{:<24} {} off=0x{:x} size=0x{:x} addr=0x{:x}\n",
+                e.name,
+                if e.valid { "valid" } else { "invalid" },
+                e.offset,
+                e.size,
+                e.addr
+            )
+        })
+        .collect()
+}
+
+/// Copies the first `len` bytes of `src` to `path`, gzipped. Written to a temporary name first,
+/// so a copy cut short by a restart is never taken for a whole one. Returns the gzipped size.
+fn save_gzipped(src: &File, len: u64, path: &Path) -> std::io::Result<u64> {
+    let tmp = path.with_extension("tmp");
+    let copy = || -> std::io::Result<u64> {
+        let mut gz = GzEncoder::new(File::create(&tmp)?, Compression::fast());
+        let mut at = 0;
+        while at < len {
+            let n = (len - at).min(1 << 20) as usize;
+            gz.write_all(&read_at(src, at, n)?)?;
+            at += n as u64;
+        }
+        let out = gz.finish()?;
+        out.sync_all()?;
+        Ok(out.metadata()?.len())
+    };
+    match copy().and_then(|size| fs::rename(&tmp, path).map(|_| size)) {
+        Ok(size) => Ok(size),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
         }
     }
-    None
+}
+
+/// Files the whole dump and its section table into `dir`, and drops the whole copies of older
+/// dumps in the other boots.
+fn capture_full_dump(f: &File, head: &[u8], dir: &Path) -> String {
+    let Some(entries) = dump_entries(head) else { return "no header".into() };
+    let _ = fs::write(dir.join(RAWDUMP_SECTIONS), section_table(&entries));
+    let Some(end) = dump_end(&entries) else { return "bad section table".into() };
+    let size = match save_gzipped(f, end, &dir.join(RAWDUMP_FULL)) {
+        Ok(size) => size,
+        Err(e) => return format!("error {e}"),
+    };
+    if let (Some(root), Some(name)) = (dir.parent(), dir.file_name()) {
+        for e in fs::read_dir(root).into_iter().flatten().flatten() {
+            if e.file_name() != name {
+                let _ = fs::remove_file(e.path().join(RAWDUMP_FULL));
+            }
+        }
+    }
+    format!("{} sections, {end} bytes, {size} gzipped", entries.iter().filter(|e| e.valid).count())
 }
 
 /// Text of a ramoops ring ("DBGC", start, size, data) in the order it was written.
@@ -885,15 +988,14 @@ fn rawdump_kmsg(f: &File, head: &[u8]) -> Result<(Vec<u8>, usize), String> {
     printk_ring_text(&parts[0], &parts[1], &parts[2]).ok_or_else(|| "printk ring unreadable".into())
 }
 
-/// Files the kernel console and the whole kernel log of a new minidump into `dir`. Only the
-/// section table and those sections are read, and the partition is never written. Returns what
-/// happened, for `info`.
+/// Files the kernel console, the whole kernel log and the whole dump of a new minidump into
+/// `dir`. The partition is never written. Returns what happened, for `info`.
 fn capture_rawdump(dir: &Path) -> String {
     let f = match File::open(RAWDUMP) {
         Ok(f) => f,
         Err(e) => return format!("error {e}"),
     };
-    let head = match read_at(&f, 0, 16 << 10) {
+    let head = match read_at(&f, 0, RAWDUMP_HEAD) {
         Ok(h) => h,
         Err(e) => return format!("error {e}"),
     };
@@ -921,8 +1023,9 @@ fn capture_rawdump(dir: &Path) -> String {
         },
         Err(e) => format!("kmsg {e}"),
     };
+    let full = capture_full_dump(&f, &head, dir);
     let _ = fs::write(RAWDUMP_SEEN, &seen);
-    format!("filed {hash} {} bytes, {kmsg}", text.len())
+    format!("filed {hash} {} bytes, {kmsg}, full {full}", text.len())
 }
 
 fn epoch_now() -> u64 {
@@ -1109,6 +1212,44 @@ mod tests {
         let mut short = header(1, &[]);
         short[0x34..0x38].copy_from_slice(&500u32.to_le_bytes());
         assert_eq!(find_section(&short, RAWDUMP_CONSOLE), None);
+    }
+
+    #[test]
+    fn finds_where_the_dump_ends() {
+        let h = header(1, &[entry("md_A.BIN", 1, 0x100, 0x20), entry("md_B.BIN", 1, 0x120, 0x40), entry("md_C.BIN", 0, 0x9000, 1)]);
+        let entries = dump_entries(&h).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(dump_end(&entries), Some(0x160));
+        assert!(section_table(&entries).starts_with("md_A.BIN                 valid off=0x100 size=0x20"));
+        assert_eq!(dump_entries(&header(0, &[])), None);
+        let huge = dump_entries(&header(1, &[entry("md_A.BIN", 1, RAWDUMP_SIZE, 1)])).unwrap();
+        assert_eq!(dump_end(&huge), None);
+        let wraps = dump_entries(&header(1, &[entry("md_A.BIN", 1, u64::MAX, 2)])).unwrap();
+        assert_eq!(dump_end(&wraps), None);
+        assert_eq!(dump_end(&dump_entries(&header(1, &[])).unwrap()), None);
+    }
+
+    #[test]
+    fn saves_the_dump_gzipped() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("flightlog-gz-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let data: Vec<u8> = (0..(3 << 20) + 123).map(|i: u32| (i % 251) as u8).collect();
+        fs::write(dir.join("src"), &data).unwrap();
+        let src = File::open(dir.join("src")).unwrap();
+        let out = dir.join(RAWDUMP_FULL);
+        let len = data.len() as u64 - 100;
+        let size = save_gzipped(&src, len, &out).unwrap();
+        assert_eq!(size, fs::metadata(&out).unwrap().len());
+        assert!(!out.with_extension("tmp").exists());
+        let mut back = Vec::new();
+        flate2::read::GzDecoder::new(File::open(&out).unwrap()).read_to_end(&mut back).unwrap();
+        assert_eq!(back, &data[..len as usize]);
+        // Past the end of the source: fails and leaves nothing behind.
+        assert!(save_gzipped(&src, data.len() as u64 + 1, &dir.join("short.gz")).is_err());
+        assert!(!dir.join("short.gz").exists() && !dir.join("short.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
