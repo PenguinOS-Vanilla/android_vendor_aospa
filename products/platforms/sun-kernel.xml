@@ -68,6 +68,7 @@
     <linkfile src="_wrapper_common.sh" dest="kernel_platform/build/_wrapper_common.sh" />
     <linkfile src="kleaf/bzlmod/bazel.MODULE.bazel" dest="kernel_platform/MODULE.bazel" />
     <linkfile src="kleaf/bzlmod/bazel.WORKSPACE.bzlmod" dest="kernel_platform/WORKSPACE.bzlmod" />
+    <linkfile src="MODULE_LICENSE_APACHE2" dest="kernel_platform/.find-ignore" />
   </project>
   <project path="kernel_platform/common-modules/trusty" name="kernel/common-modules/trusty" remote="clo-la" revision="16b3f415cff236dbad7a729c3bbf2f8191270bc8" upstream="refs/heads/ks-kernel.lnx.5.0.r80-rel" />
   <project path="kernel_platform/common-modules/virtio-media" name="kernel_platform/external/virtio-media" remote="clo-la" revision="0997b7d85553daeac2f3cd6c8890a21caaf6319c" upstream="refs/heads/ks-kernel.lnx.5.0.r80-rel" />
