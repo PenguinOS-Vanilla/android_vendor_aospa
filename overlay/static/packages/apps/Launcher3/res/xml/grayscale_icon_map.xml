@@ -1314,6 +1314,9 @@
         drawable="@drawable/themed_icon_bhim"
         package="com.upi.axispay" />
     <icon
+        drawable="@drawable/themed_icon_bhim_upi"
+        package="in.org.npci.upiapp" />
+    <icon
         drawable="@drawable/themed_icon_blackboard"
         package="com.blackboard.android.bbstudent" />
     <icon
