@@ -144,4 +144,8 @@
     <!-- Controls whether hints for gestural navigation are shown when the device is setup.
          This should only be set when the device has gestural navigation enabled by default. -->
     <bool name="config_showGesturalNavigationHints">true</bool>
+
+    <!-- Behavior of power + volume up: 1 - mute toggle (prevent ringing), as on Pixel.
+         Long press power for the assistant moves the power menu to this chord. -->
+    <integer name="config_keyChordPowerVolumeUp">1</integer>
 </resources>
