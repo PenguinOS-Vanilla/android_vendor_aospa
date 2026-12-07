@@ -28,7 +28,8 @@ ndk::ScopedAStatus PowerShare::isEnabled(bool* _aidl_return) {
     std::string content;
     ReadFileToString(POWERSHARE_NODE, &content);
     content = android::base::Trim(content);
-    *_aidl_return = content == "1";
+    // Plain nodes read 1/0; Oplus wireless TX reads enable, charging or disable.
+    *_aidl_return = content == "1" || content == "enable" || content == "charging";
     return ndk::ScopedAStatus::ok();
 }
 
