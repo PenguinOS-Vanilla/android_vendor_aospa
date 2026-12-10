@@ -17,11 +17,9 @@
 # and only changes per major Android releases.
 AOSPA_MAJOR_VERSION := celerity
 
-# The version code is the upgradable portion during the cycle of
-# every major Android release. Each version code upgrade indicates
-# our own major release during each lifecycle.
-# It is based in three parts
-# X for SPL changes, Y for week, and Z for hotfix.
+# The PenguinOS release, shown in About phone and the updater and used in package names.
+# A build can override it with AOSPA_BUILDVERSION.
+AOSPA_MINOR_VERSION := 17.1
 ifdef AOSPA_BUILDVERSION
     AOSPA_MINOR_VERSION := $(AOSPA_BUILDVERSION)
 endif
@@ -46,21 +44,16 @@ else
   AOSPA_BUILD_VARIANT := unofficial
 endif
 
-# Build Date
-BUILD_DATE := $(shell date -u +%Y%m%d)
+# Displayed version (ro.aospa.version): the release, tagged unless official or stable.
+AOSPA_DISPLAY_VERSION := $(AOSPA_MINOR_VERSION)
 
-# AOSPA Version
-AOSPA_DISPLAY_VERSION := $(shell V1=$(AOSPA_MAJOR_VERSION); echo -n $${V1^})
-
-ifeq ($(filter stable,$(AOSPA_BUILD_VARIANT)),)
+ifeq ($(filter official stable,$(AOSPA_BUILD_VARIANT)),)
     AOSPA_DISPLAY_VERSION += $(shell V1=$(AOSPA_BUILD_VARIANT); echo -n $${V1^})
-else
-    AOSPA_DISPLAY_VERSION += $(AOSPA_MINOR_VERSION)
 endif
 
-# Package basename. The device is appended by the build script, which is where it is known:
-# this is inherited during product config, before the device has been resolved.
-AOSPA_VERSION := PenguinOS-$(AOSPA_MAJOR_VERSION)-$(BUILD_DATE)
+# Package basename. build/tools/package_name.py names the packages from the built
+# target-files: PenguinOS-<release>-<build time, UTC>[-gms]-<device>.zip
+AOSPA_VERSION := PenguinOS-$(AOSPA_MINOR_VERSION)
 
 # Remove unwanted characters for zip naming
 AOSPA_VERSION := $(shell echo -n $(AOSPA_VERSION) | tr -d '[:space:]')

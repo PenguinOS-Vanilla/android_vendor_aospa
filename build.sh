@@ -195,11 +195,19 @@ AOSPA_BUILD_VARIANT="$(get_build_var AOSPA_BUILD_VARIANT)"
 # resolved rather than from the flags, since a device can set TARGET_DISABLES_GMS itself.
 if [ "$(get_build_var TARGET_DISABLES_GMS)" != "true" ]; then
     AOSPA_BUILD_FLAVOR=gms
-    AOSPA_VERSION+="-gms"
 else
     AOSPA_BUILD_FLAVOR=vanilla
 fi
 echo -e "${CLR_CYA}Build flavor: ${AOSPA_BUILD_FLAVOR}${CLR_RST}"
+
+# Package names come from the built target-files (release, build time, flavor, device), so
+# every device's packages are named alike: see vendor/aospa/build/tools/package_name.py.
+package_name() {
+    python3 "$DIR_ROOT"/vendor/aospa/build/tools/package_name.py \
+        --flavor "$AOSPA_BUILD_FLAVOR" "$@"
+}
+OTA_PACKAGE=""
+DELTA_PACKAGE=""
 
 # Where the packages are served from. {device}, {version} and {filename} are substituted.
 # Assigned rather than defaulted with :=, whose own closing brace would end at the first one
@@ -273,17 +281,21 @@ elif [ "${KEY_MAPPINGS}" ]; then
         "$TARGET_FILES" "$KEY_MAPPINGS")"
     checkExit
 
+    SIGNED_TARGET_FILES="$(package_name "$TARGET_FILES" --kind signed-target_files)"
+    OTA_PACKAGE="$(package_name "$TARGET_FILES")"
+    checkExit
+
     sign_target_files_apks -o -d $KEY_MAPPINGS $EXTRA_SIGN_ARGS \
         "$TARGET_FILES" \
-        $AOSPA_VERSION-$DEVICE-signed-target_files.zip
+        "$SIGNED_TARGET_FILES"
 
     checkExit
 
     echo -e "${CLR_BLD_BLU}Generating signed install package${CLR_RST}"
     ota_from_target_files -k $KEY_MAPPINGS/releasekey \
         --block ${INCREMENTAL} \
-        $AOSPA_VERSION-$DEVICE-signed-target_files.zip \
-        $AOSPA_VERSION-$DEVICE.zip
+        "$SIGNED_TARGET_FILES" \
+        "$OTA_PACKAGE"
 
     checkExit
 
@@ -293,18 +305,20 @@ elif [ "${KEY_MAPPINGS}" ]; then
                 echo -e "${CLR_BLD_RED}Delta error: base target files don't exist ($DELTA_TARGET_FILES)${CLR_RST}"
                 exit 1
         fi
+        DELTA_PACKAGE="$(package_name "$TARGET_FILES" --incremental-from "$DELTA_TARGET_FILES")"
+        checkExit
         ota_from_target_files -k $KEY_MAPPINGS/releasekey \
             --block --incremental_from $DELTA_TARGET_FILES \
-            $AOSPA_VERSION-$DEVICE-signed-target_files.zip \
-            $AOSPA_VERSION-$DEVICE-delta.zip
+            "$SIGNED_TARGET_FILES" \
+            "$DELTA_PACKAGE"
         checkExit
     fi
 
     if [ "$FLAG_IMG_ZIP" = 'y' ]; then
         echo -e "${CLR_BLD_BLU}Generating signed fastboot package${CLR_RST}"
         img_from_target_files \
-            $AOSPA_VERSION-$DEVICE-signed-target_files.zip \
-            $AOSPA_VERSION-$DEVICE-image.zip
+            "$SIGNED_TARGET_FILES" \
+            "$(package_name "$TARGET_FILES" --kind image)"
         checkExit
     fi
 # Build rom package
@@ -313,17 +327,21 @@ elif [ "$FLAG_IMG_ZIP" = 'y' ]; then
 
     checkExit
 
+    TARGET_FILES="$OUT"/obj/PACKAGING/target_files_intermediates/aospa_$DEVICE-target_files.zip
+    OTA_PACKAGE="$(package_name "$TARGET_FILES")"
+    checkExit
+
     echo -e "${CLR_BLD_BLU}Generating install package${CLR_RST}"
     ota_from_target_files \
-        "$OUT"/obj/PACKAGING/target_files_intermediates/aospa_$DEVICE-target_files.zip \
-        $AOSPA_VERSION-$DEVICE.zip
+        "$TARGET_FILES" \
+        "$OTA_PACKAGE"
 
     checkExit
 
     echo -e "${CLR_BLD_BLU}Generating fastboot package${CLR_RST}"
     img_from_target_files \
-        "$OUT"/obj/PACKAGING/target_files_intermediates/aospa_$DEVICE-target_files.zip \
-        $AOSPA_VERSION-$DEVICE-image.zip
+        "$TARGET_FILES" \
+        "$(package_name "$TARGET_FILES" --kind image)"
 
     checkExit
 
@@ -332,8 +350,11 @@ else
 
     checkExit
 
-    cp -f $OUT/aospa_$DEVICE-ota.zip $OUT/$AOSPA_VERSION-$DEVICE.zip
-    echo "Package Complete: $OUT/$AOSPA_VERSION-$DEVICE.zip"
+    OTA_PACKAGE="$OUT/$(package_name \
+        "$OUT"/obj/PACKAGING/target_files_intermediates/aospa_$DEVICE-target_files.zip)"
+    checkExit
+    cp -f $OUT/aospa_$DEVICE-ota.zip "$OTA_PACKAGE"
+    echo "Package Complete: $OTA_PACKAGE"
 fi
 echo -e ""
 
@@ -341,16 +362,11 @@ echo -e ""
 # repo before anyone is offered the build, so it is printed rather than left to be found.
 case "${AOSPA_BUILD_VARIANT}" in
     beta|official|stable)
-        OTA_PACKAGE="$AOSPA_VERSION-$DEVICE.zip"
-        [ -f "$OTA_PACKAGE" ] || OTA_PACKAGE="$OUT/$AOSPA_VERSION-$DEVICE.zip"
         if [ -f "$OTA_PACKAGE" ]; then
             echo -e "${CLR_BLD_BLU}Generating updater JSON${CLR_RST}"
             # A delta built with --delta goes in the same entry; the updater offers it to
             # devices on the base build and the full package to everyone else.
-            DELTA_PACKAGE=""
-            if [ "$DELTA_TARGET_FILES" ] && [ -f "$AOSPA_VERSION-$DEVICE-delta.zip" ]; then
-                DELTA_PACKAGE="$AOSPA_VERSION-$DEVICE-delta.zip"
-            fi
+            [ -f "$DELTA_PACKAGE" ] || DELTA_PACKAGE=""
             python3 "$DIR_ROOT"/vendor/aospa/build/tools/gen_ota_json.py \
                 "$OTA_PACKAGE" $DELTA_PACKAGE \
                 --type "$AOSPA_BUILD_VARIANT" \
