@@ -54,3 +54,6 @@ allow penguin_flightlog sysfs_penguin_dload:file r_file_perms;
 allow penguin_flightlog block_device:dir search;
 allow penguin_flightlog block_device:lnk_file read;
 allow penguin_flightlog penguin_rawdump_block_device:blk_file r_file_perms;
+
+# init.qcom.rc lchowns the bootdevice rawdump symlink, a no-op
+dontaudit vendor_init penguin_rawdump_block_device:lnk_file setattr;
